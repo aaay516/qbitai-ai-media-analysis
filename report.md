@@ -20,7 +20,7 @@
 | 清洗 | Pandas：去重、查缺失、日期转类型、剔除窗口外/正文 <50 字的异常（共删 24 篇）→ **2146 篇**（2026-04-13 ~ 2026-12-23，37 周，约 686 万字） |
 | 标注 | DeepSeek API（`deepseek-chat`，JSON 输出，temperature=0）批量打 4 个字段：主题 `topic`、技术方向 `tech_direction`、涉及公司 `companies`、是否 Agent 相关 `is_agent_related`；2146/2146 成功 |
 | 质检 | 随机抽 20 篇 × 4 字段人工核对：**字段级一致率 96.2%（77/80）**，文章级 85.0%（17/20），3 个 badcase 见文末 |
-| 分析 | Pandas（周趋势 / 占比 / 公司 Top10 / 标题特征 + 月度趋势、主题交叉）+ SQL 复核（SQLite，与 Pandas 结果一致）+ jieba 词频 + matplotlib 5 张图 |
+| 分析 | Pandas（周趋势 / 占比 / 公司 Top10 / 标题特征 + 月度趋势、主题交叉）+ SQL 复核（SQLite 与 MySQL 两版，与 Pandas 结果一致；MySQL 版含窗口函数 Q9–Q12 和 EXPLAIN 索引对照）+ jieba 词频 + matplotlib 5 张图 + Streamlit 交互看板 |
 
 ## 1. 周发文量：周均 58 篇，7 月中旬达到峰值
 
@@ -107,6 +107,18 @@
 - 正文 jieba 词频 Top10（自定义词典 + 停用词过滤后）：AI 24912 ｜ 模型 20944 ｜ 数据 11164 ｜ 机器人 10195 ｜ Agent 7190 ｜ 训练 6012 ｜ 生成 5903 ｜ 算力 4673 ｜ 物理 4380 ｜ 视频 4254；其后是大模型 3767（第 12）、智能体 3303（第 16）、具身智能 2658（第 20）
 - "机器人 / 物理 / 具身智能"同时进入前 20，与第 3 节的具身智能占比互相印证
 - 不同主题的标题习惯（`results/topic_title_features.csv`）：**模型发布最爱用数字**（67.0% 的标题含数字）、活动 63.4%，政策类仅 5.0%；行业报告最爱用问句（12.0%）；标题最长的是活动（平均 33.3 字）、最短的是"其他"和政策（27.0 字）
+
+## 6. SQL / MySQL 复核与交互看板
+
+- **三套互证**：核心指标用 Pandas、SQLite SQL、MySQL SQL 各算了一遍，Q1–Q8 结果完全一致
+- **MySQL 8.0 数据层**：4 张表（articles / labels / article_tech / article_company）+ 主键/外键/CHECK 约束 + 5 个索引 + 3 个视图（周发文量、主题占比、月度 Agent 占比）
+- **窗口函数 / CTE 新增分析**（`sql/analysis_mysql.sql` Q9–Q12）：
+  - 每月各主题占当月比例（如 2026-04 产品发布 42.2%）
+  - 月度 Agent 占比环比：5 月 +8.6、6 月 −10.0、9 月 +6.2（百分点）——仍以波动为主，无持续上升趋势
+  - 每主题 Top3 公司：产品发布 = 阿里 54 / 华为 48 / Anthropic 43；模型发布 = OpenAI 59 / Anthropic 54 / 阿里 41
+  - 周度累计发文量：末周累计 2146 篇
+- **索引效果**：`EXPLAIN` 对照（走索引 vs 强制全表，`results/explain_compare.md`）——按周查 `ref` 90 行 vs `ALL` 2042 行；按技术方向 `ref` 778 行 vs 3691 行；按公司 `ref` 297 行 vs 4308 行。表小（几千行），验证的是访问路径而非耗时
+- **交互看板**：Streamlit 直连 MySQL，支持按月份范围 / 主题 / 技术方向筛选，见 `src/dashboard.py` 和 `results/dashboard.png`
 
 ## 标注质量与 badcase 复盘
 

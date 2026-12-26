@@ -1,8 +1,8 @@
 # 量子位 AI 媒体资讯分析
 
-**爬虫采集 → Pandas 清洗 → 大模型（LLM）批量打标 → 人工抽检 → Pandas / jieba 分析 → 可视化报告**
+**爬虫采集 → Pandas 清洗 → 大模型（LLM）批量打标 → 人工抽检 → MySQL 数据库设计与 SQL 分析 → Pandas / jieba 分析 → 可视化报告与交互看板**
 
-从量子位（qbitai.com）采集 2026-04 ~ 2026-12 的 **2146 篇** AI 文章，调用 DeepSeek API 为每篇文章打 4 个标签（主题 / 技术方向 / 涉及公司 / 是否 Agent 相关），人工抽检 20 篇得到字段级一致率 **96.2%**，再用 Pandas + jieba 做趋势与分布分析（并用 SQL 复核核心指标），输出 5 张图和 1 份分析报告。
+从量子位（qbitai.com）采集 2026-04 ~ 2026-12 的 **2146 篇** AI 文章，调用 DeepSeek API 为每篇文章打 4 个标签（主题 / 技术方向 / 涉及公司 / 是否 Agent 相关），人工抽检 20 篇得到字段级一致率 **96.2%**，再用 Pandas + jieba 做趋势与分布分析，并用 SQL（MySQL 8.0：4 张表 + 3 个视图 + 索引 + 窗口函数）复核核心指标，输出 5 张图、1 份分析报告和 1 个 Streamlit 交互看板。
 
 ![周发文量趋势](results/fig1_weekly_trend.png)
 
@@ -26,6 +26,12 @@
 
 ![月度走势](results/fig5_monthly_trend.png)
 
+## 交互看板（Streamlit + MySQL）
+
+![交互看板](results/dashboard.png)
+
+`src/dashboard.py` 直连 MySQL `qbitai` 库：侧栏可按月份范围 / 主题 / 技术方向筛选，顶部 4 个指标卡（文章总数、周均发文、Agent 相关占比、提及最多公司），下方 5 张联动图表（周发文量趋势、主题分布、技术方向篇数、月度 Agent 占比、公司 Top10）。启动方式见「快速开始」。
+
 ## 目录结构
 
 ```
@@ -44,9 +50,15 @@
 │   ├── company_aliases.py    # 公司别名归一表（analyze.py 与入库脚本共用）
 │   ├── export_to_sqlite.py   # 加强分析：4 张表导入 SQLite → data/qbitai.db
 │   ├── run_sql.py            # 加强分析：执行 sql/analysis.sql → results/sql_results.txt
-│   └── data_quality.py       # 加强分析：数据质量检查 → results/data_quality_report.md
+│   ├── data_quality.py       # 加强分析：数据质量检查 → results/data_quality_report.md
+│   ├── export_to_mysql.py    # MySQL：建库建表（4 表 + 3 视图 + 约束 + 索引）并导入 → qbitai
+│   ├── run_sql_mysql.py      # MySQL：执行 Q1–Q12 → results/sql_results_mysql.txt
+│   ├── explain_check.py      # MySQL：EXPLAIN 索引对照 → results/explain_compare.md
+│   └── dashboard.py          # Streamlit 交互看板（直连 MySQL）
 ├── sql/
-│   └── analysis.sql          # SQL 版核心指标（8 组查询，与 Pandas 结果一致；语法与 MySQL 通用）
+│   ├── analysis.sql          # SQLite 版核心指标（8 组查询，与 Pandas 结果一致）
+│   ├── schema_mysql.sql      # MySQL 8.0 表结构：4 表 + 3 视图 + 外键/CHECK + 索引
+│   └── analysis_mysql.sql    # MySQL 版 Q1–Q8（口径一致）+ Q9–Q12（窗口函数 / CTE）
 ├── results/                  # 图表、聚合结果表、抽检记录、SQL 结果、数据质量报告
 ├── report.md                 # 分析报告
 ├── requirements.txt
@@ -65,6 +77,11 @@ python -m pip install -r requirements.txt
 DEEPSEEK_API_KEY=sk-你的key
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 DEEPSEEK_MODEL=deepseek-chat
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_USER=root
+MYSQL_PASSWORD=你的MySQL密码
+MYSQL_DATABASE=qbitai
 ```
 
 ```bash
@@ -82,6 +99,10 @@ python src/make_charts.py                 # 画 5 张图
 python src/export_to_sqlite.py            # 文章 + 标签入库 SQLite → data/qbitai.db
 python src/run_sql.py                     # 用 SQL 复核核心指标 → results/sql_results.txt
 python src/data_quality.py                # 数据质量检查 → results/data_quality_report.md
+python src/export_to_mysql.py             # MySQL：建库 qbitai（4 表 + 3 视图 + 约束 + 索引）并导入
+python src/run_sql_mysql.py               # MySQL 版 Q1–Q12 → results/sql_results_mysql.txt
+python src/explain_check.py               # EXPLAIN 索引对照 → results/explain_compare.md
+streamlit run src/dashboard.py            # 启动交互看板 http://localhost:8501
 ```
 
 ### 增量更新（每天想追新文章时）
@@ -109,6 +130,21 @@ python src/clean_data.py && python src/label_articles.py && python src/analyze.p
 | `article_company` | 一篇文章 × 一个公司 | 同上，并入别名归一（阿里巴巴→阿里、Google→谷歌…） |
 
 SQL 语法与 MySQL 通用（仅 `GLOB` 为 SQLite 特有，MySQL 用 `REGEXP` 代替）。
+
+## MySQL 数据库：约束、索引、窗口函数
+
+本地 MySQL 8.0 上建了同名数据库 `qbitai`（建表见 `sql/schema_mysql.sql`，导入 `src/export_to_mysql.py`，4 张表行数与 SQLite 版逐表一致）：
+
+- **表结构升级**：字段用明确类型（`publish_date DATE`、`week DATE` 等）；主键 + 外键（`labels` / `article_tech` / `article_company` 均外键关联 `articles`，`ON DELETE CASCADE`）+ `CHECK (is_agent_related IN (0,1))`；索引：`articles(week)`、`articles(publish_date)`、`labels(topic)`、`article_tech(tech)`、`article_company(company)`
+- **3 个视图**：`v_weekly_counts`（周发文量）、`v_topic_share`（主题占比）、`v_monthly_agent_rate`（月度 Agent 占比）
+- **Q1–Q8 改写**（`sql/analysis_mysql.sql`，`GLOB` → `REGEXP_LIKE`、`substr` → `DATE_FORMAT`），**结果与 SQLite 版逐项一致**
+- **新增 Q9–Q12（窗口函数 + CTE）**：
+  - Q9 每月各主题篇数及当月占比（`SUM() OVER (PARTITION BY ...)`）
+  - Q10 月度 Agent 占比环比（`LAG()`，5 月 +8.6、6 月 −10.0…）
+  - Q11 每个主题下被提及最多的公司 Top3（`ROW_NUMBER() OVER (PARTITION BY topic ...)`）
+  - Q12 周度发文量及累计发文量（`SUM() OVER (ORDER BY week)`，末行累计 2146）
+
+**索引效果验证**（`src/explain_check.py` → `results/explain_compare.md`）：用 `EXPLAIN` 对比走索引与 `IGNORE INDEX` 全表路径——`week` 等值查询 `ref` 扫描 90 行 vs `ALL` 2042 行；`tech='Agent'` `ref` 778 行 vs 3691 行（覆盖索引 `Using index`）；`company='OpenAI'` `ref` 297 行 vs 4308 行。表只有几千行属小表，真实耗时毫秒级，验证的是访问路径变化。
 
 ## 数据字段
 
